@@ -1,9 +1,7 @@
 import io
-import static_ffmpeg
-static_ffmpeg.add_paths()
-
+import wave
 import edge_tts
-from pydub import AudioSegment
+import miniaudio
 from fastapi import FastAPI, Query, HTTPException
 from fastapi.responses import StreamingResponse
 
@@ -22,18 +20,26 @@ async def text_to_speech(
 ):
     try:
         communicate = edge_tts.Communicate(text, voice, rate=rate)
-        mp3_stream = io.BytesIO()
+        mp3_bytes = bytearray()
         async for chunk in communicate.stream():
             if chunk["type"] == "audio":
-                mp3_stream.write(chunk["data"])
-        mp3_stream.seek(0)
+                mp3_bytes.extend(chunk["data"])
 
-        audio = AudioSegment.from_file(mp3_stream, format="mp3")
-        audio = audio.set_frame_rate(24000).set_channels(1).set_sample_width(2)
+        decoded = miniaudio.decode(
+            bytes(mp3_bytes),
+            output_format=miniaudio.SampleFormat.SIGNED16,
+            nchannels=1,
+            sample_rate=24000
+        )
+
         wav_stream = io.BytesIO()
-        audio.export(wav_stream, format="wav")
-        wav_stream.seek(0)
+        with wave.open(wav_stream, "wb") as wf:
+            wf.setnchannels(1)
+            wf.setsampwidth(2)
+            wf.setframerate(24000)
+            wf.writeframes(decoded.samples.tobytes())
 
+        wav_stream.seek(0)
         return StreamingResponse(wav_stream, media_type="audio/wav")
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
